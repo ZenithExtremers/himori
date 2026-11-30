@@ -2,6 +2,7 @@
 const HOUR = 3600000;
 const GOAL = 100;
 const KEY = 'himori-save-v1';
+const APP_VERSION = '1.5';
 const ROLES = { watch: '見張り', fish: '漁', repair: '修理', light: '灯り番', rest: '休み' };
 const ROLE_KEYS = ['watch', 'fish', 'repair', 'light', 'rest'];
 const NAMES = ['源次', '千代', '鉄平', 'お凛', '浜吉'];
@@ -731,6 +732,7 @@ function draw(t) {
 }
 
 /* ---------- 起動 ---------- */
+$('ver').textContent = '版 ' + APP_VERSION;
 ['pointerdown', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, () => Snd.unlock(), { passive: true }));
 S = load();
 if (new URLSearchParams(location.search).has('debug')) $('debug').classList.add('on');
@@ -738,4 +740,14 @@ catchUp();
 render();
 if (S.status !== 'play' && !$('modal').classList.contains('on')) showEnd();
 requestAnimationFrame(draw);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    reg.update();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update(); });
+  });
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloaded || !navigator.serviceWorker.controller) return;
+    reloaded = true; S.lastSeen = Date.now(); save(); location.reload();
+  });
+}
