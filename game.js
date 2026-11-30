@@ -291,6 +291,16 @@ function advance(n, el) {
 }
 
 /* ---------- 画面 ---------- */
+function curWeather() {
+  if (S.status === 'over') return 'over';
+  if (S.flags.storm > 0 || (S.today && S.today.storm)) return 'storm';
+  if (S.flags.fog > 0 || (S.today && S.today.fog)) return 'fog';
+  return 'clear';
+}
+function renderSnd() {
+  const b = $('sndBtn'), on = Snd.isOn();
+  b.textContent = on ? '音 オン' : '音 オフ'; b.classList.toggle('on', on);
+}
 const $ = id => document.getElementById(id);
 let tab = 'res';
 
@@ -321,6 +331,7 @@ function render() {
     (S.residents.some(p => effRole(p) === 'collapse') ? '<br><span class="warn">倒れそうな住人がいます。</span>' : '');
 
   renderRes(); renderRules(); renderPol(); renderLog();
+  renderSnd(); Snd.setWeather(curWeather());
 }
 function renderRes() {
   $('p-res').innerHTML = S.residents.map(p => {
@@ -377,6 +388,7 @@ function showEnd() {
 document.addEventListener('click', e => {
   const t = e.target.closest('button');
   if (!t) return;
+  if (t.id === 'sndBtn') { Snd.toggle(); renderSnd(); return; }
   if (t.dataset.tab) {
     tab = t.dataset.tab;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b === t));
@@ -415,8 +427,8 @@ document.addEventListener('change', e => {
 
 /* ---------- 開閉の検知 ---------- */
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') catchUp();
-  else { S.lastSeen = Date.now(); save(); }
+  if (document.visibilityState === 'visible') { catchUp(); Snd.resume(); }
+  else { S.lastSeen = Date.now(); save(); Snd.pause(); }
 });
 window.addEventListener('pagehide', () => { S.lastSeen = Date.now(); save(); });
 setInterval(() => { if (document.visibilityState === 'visible') { S.lastSeen = Date.now(); save(); } }, 2000);
@@ -429,8 +441,8 @@ const POS = { light: [[56, 30], [60, 30], [52, 30]], watch: [[96, 56], [100, 56]
 function drawPerson(x, y, c) { px(x, y, 2, 2, '#f3d2b0'); px(x, y + 2, 2, 3, c); }
 function draw(t) {
   const st = S.status;
-  const storm = S.flags.storm > 0 || (S.today && S.today.storm && st !== 'play');
-  const fog = !storm && S.flags.fog > 0;
+  const w = curWeather();
+  const storm = w === 'storm', fog = w === 'fog';
   const sky = storm ? ['#4a3554', '#5a3d5e', '#6a4560', '#7a4c5e'] : st === 'over' ? ['#140b1c', '#1a1024', '#22132e', '#2a1a38'] : ['#c75a4a', '#d8664a', '#e9774a', '#f08f5a'];
   sky.forEach((c, i) => px(0, i * 14, W, 14, c));
   if (!storm && st !== 'over') { px(116, 16, 12, 12, '#ffe3a8'); px(114, 18, 16, 8, '#ffe3a8'); }
@@ -477,6 +489,7 @@ function draw(t) {
 }
 
 /* ---------- 起動 ---------- */
+['pointerdown', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, () => Snd.unlock(), { passive: true }));
 S = load();
 if (new URLSearchParams(location.search).has('debug')) $('debug').classList.add('on');
 catchUp();

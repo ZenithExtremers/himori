@@ -68,6 +68,8 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
 .sheet .body{overflow-y:auto;flex:1;margin-bottom:12px}
 .end{text-align:center;padding:20px 0}
 .end h2{font-size:24px}
+.snd{background:#140b1c;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:12px;font-family:inherit;margin-right:10px;vertical-align:middle}
+.snd.on{color:var(--amber);border-color:var(--amber)}
 .debug{display:none;gap:6px;margin:8px 0}
 .debug.on{display:flex}
 </style>
@@ -76,7 +78,7 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
 <div class="wrap">
   <header>
     <h1>灯守</h1>
-    <div class="day">第<b id="dayNum">1</b>日 / 100</div>
+    <div class="day"><button id="sndBtn" class="snd">音 オン</button>第<b id="dayNum">1</b>日 / 100</div>
   </header>
   <canvas id="scene" width="160" height="100"></canvas>
   <div class="weather" id="weather"></div>
@@ -102,6 +104,7 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
 
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 
+<script src="sound.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
