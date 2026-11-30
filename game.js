@@ -37,13 +37,21 @@ function newGame() {
     nextId: 5, extraIdx: 0,
     rules: [null, null, null],
     policy: { wreck: 'save', visitor: 'welcome' },
-    flags: { storm: 0, fog: 0, afterStorm: 0, warned: 0, shipLate: 0, rotRecent: 0, newcomers: 0 },
+    flags: { storm: 0, fog: 0, afterStorm: 0, warned: 0, shipLate: 0, rotRecent: 0, newcomers: 0, tend: 0 },
     today: { storm: false, fog: false },
+    pending: [], nextPid: 1, prep: null, tendDay: 0,
     log: [], status: 'play', endReason: ''
   };
 }
 function load() {
-  try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) return d; } catch (e) { }
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (d && d.v === 1) {
+      d.pending = d.pending || []; d.prep = d.prep || null; d.tendDay = d.tendDay || 0; d.nextPid = d.nextPid || 1;
+      d.flags.tend = d.flags.tend || 0;
+      return d;
+    }
+  } catch (e) { }
   return newGame();
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { } }
@@ -80,6 +88,53 @@ function pickName(s) {
   return n;
 }
 
+/* ---------- 天気（先読みできるよう独立した乱数） ---------- */
+function rollWeather(seed, day, flags) {
+  const r = rng(seed * 3 + day * 104729);
+  const f = { storm: flags.storm, fog: flags.fog };
+  const w = { storm: false, fog: false, start: false, fogStart: false };
+  if (f.storm > 0) { w.storm = true; f.storm--; }
+  else if (r() < 0.07 + Math.min(day, GOAL) * 0.0013) { w.storm = true; w.start = true; f.storm = Math.floor(r() * 3); }
+  if (!w.storm) {
+    if (f.fog > 0) { w.fog = true; f.fog--; }
+    else if (r() < 0.1) { w.fog = true; w.fogStart = true; f.fog = r() < 0.4 ? 1 : 0; }
+  }
+  w.f = f;
+  return w;
+}
+
+/* ---------- 保留中の出来事 ---------- */
+const LOOKS = { trader: '荷を山ほど積んだ、商人風の男', thief: '目つきの鋭い、手ぶらの男', prophet: 'ぼろをまとった、目の澄んだ老婆' };
+function resolvePending(s, p, choice, L) {
+  const auto = choice === null;
+  const pre = auto ? '決めないまま日が過ぎ、方針どおり' : '';
+  if (p.type === 'wreck') {
+    const ok = auto ? s.policy.wreck === 'save' : choice;
+    const waited = Math.max(0, s.day - p.day);
+    if (ok) {
+      const hp = Math.max(10, 40 - 8 * waited);
+      const names = p.people.map(q => {
+        s.residents.push({ id: s.nextId++, name: q.name, hp, role: 'rest', sick: q.sick ? 3 : 0, strike: 0 });
+        return q.name + (q.sick ? '（熱あり）' : '');
+      });
+      s.food = Math.max(0, s.food - 8 * p.people.length);
+      s.flags.newcomers = 3;
+      L.push(`${pre}難破船の${names.join('と')}を助けた。食料${8 * p.people.length}を分けた。${waited ? `待たせた分、弱っている。` : ''}`);
+    } else { s.unrest += 10; L.push(`${pre}難破船の生き残りを見送った。住人たちは目をそらした。`); }
+  } else if (p.type === 'visitor') {
+    const ok = auto ? s.policy.visitor === 'welcome' : choice;
+    if (!ok) { L.push(`${pre}謎の来訪者を追い返した。`); return; }
+    const watch = s.residents.filter(q => effRole(q) === 'watch').length;
+    if (p.kind === 'trader') {
+      if (s.food >= 10) { s.food -= 10; s.oil += 20; L.push(`${pre}来訪者を迎えた。商人で、食料10と灯油20を交換していった。`); }
+      else L.push(`${pre}来訪者を迎えた。商人だったが、取引できるものがないと去った。`);
+    } else if (p.kind === 'thief') {
+      if (watch > 0) L.push(`${pre}来訪者を迎えた。盗人だったが、見張りが倉庫を守った。`);
+      else { s.oil = Math.max(0, s.oil - 15); s.food = Math.max(0, s.food - 10); L.push(`${pre}来訪者を迎えた。盗人で、灯油15と食料10を盗まれた。`); }
+    } else { s.flags.warned = 1; L.push(`${pre}来訪者を迎えた。老婆は「次の嵐は厳しい」と告げて去った。`); }
+  }
+}
+
 /* ---------- 1日の計算 ---------- */
 function simDay(s) {
   const r = rng(s.seed + s.day * 7919);
@@ -89,17 +144,16 @@ function simDay(s) {
   const today = { storm: false, fog: false };
 
   // 天気
-  if (f.storm > 0) { today.storm = true; f.storm--; L.push('嵐が続いている。'); }
-  else {
-    const p = 0.07 + Math.min(s.day, GOAL) * 0.0013;
-    if (r() < p) { today.storm = true; f.storm = Math.floor(r() * 3); L.push('嵐が来た。海が荒れ狂う。'); }
-  }
-  if (!today.storm) {
-    if (f.fog > 0) { today.fog = true; f.fog--; L.push('霧が晴れない。'); }
-    else if (r() < 0.1) { today.fog = true; f.fog = r() < 0.4 ? 1 : 0; L.push('濃い霧が島を包んだ。'); }
-  }
+  const wx = rollWeather(s.seed, s.day, f);
+  today.storm = wx.storm; today.fog = wx.fog; f.storm = wx.f.storm; f.fog = wx.f.fog;
+  if (wx.storm) L.push(wx.start ? '嵐が来た。海が荒れ狂う。' : '嵐が続いている。');
+  if (wx.fog) L.push(wx.fogStart ? '濃い霧が島を包んだ。' : '霧が晴れない。');
   if (today.storm && f.storm === 0) f.afterStorm = 2;
   s.today = today;
+  const prep = (s.prep && s.prep.day === s.day) ? s.prep.kind : 'none';
+
+  // 期限が来た保留の出来事は方針どおりに
+  s.pending = s.pending.filter(p => { if (s.day >= p.expire) { resolvePending(s, p, null, L); return false; } return true; });
 
   // 役割（指示札を反映）
   const alive = s.residents;
@@ -120,7 +174,8 @@ function simDay(s) {
   if (fish) {
     if (today.storm) { L.push('嵐で漁に出られなかった。'); }
     else {
-      const k = today.fog ? 0.5 : 1;
+      let k = today.fog ? 0.5 : 1;
+      if (prep === 'storm') { k *= 0.5; L.push('嵐に備えて舟を引き上げていたので、漁は半分だった。'); }
       const fd = Math.round(fish * 10 * k), ol = Math.round(fish * 3 * k * 10) / 10;
       s.food += fd; s.oil += ol;
       L.push(`漁で魚${fd}、魚油${ol}を得た。`);
@@ -138,6 +193,7 @@ function simDay(s) {
   if (today.storm) {
     let sd = 10 - 2.5 * Math.min(watch, 2);
     if (f.warned) { sd /= 2; L.push('予言のおかげで嵐に備えられていた。'); }
+    if (prep === 'storm') { sd *= 0.4; L.push('前もっての備えが、嵐の被害を抑えた。'); }
     wear += sd;
   }
   const fix = repair * (today.storm ? 2 : 4);
@@ -150,33 +206,23 @@ function simDay(s) {
   // 難破船
   const pWreck = 0.04 + (f.afterStorm ? 0.15 : 0) + (today.fog ? 0.08 : 0);
   if (r() < pWreck) {
-    if (today.fog && watch === 0) { L.push('霧の中で叫び声がした。見張りがおらず、船は見つからなかった。'); s.unrest += 5; }
-    else if (s.policy.wreck === 'save') {
+    if (today.fog && watch === 0 && prep !== 'fog') { L.push('霧の中で叫び声がした。見張りがおらず、船は見つからなかった。'); s.unrest += 5; }
+    else {
       const n = 1 + (r() < 0.4 ? 1 : 0);
-      const names = [];
-      for (let i = 0; i < n; i++) {
-        const p = { id: s.nextId++, name: pickName(s), hp: 40, role: 'rest', sick: 0, strike: 0 };
-        if (r() < 0.25) p.sick = 3;
-        alive.push(p); roleOf.set(p.id, 'rest'); names.push(p.name + (p.sick ? '（熱あり）' : ''));
-      }
-      s.food -= 8 * n;
-      f.newcomers = 3;
-      L.push(`難破船を見つけ、${names.join('と')}を助けた。食料${8 * n}を分けた。`);
-    } else { L.push('難破船を見送った。住人たちは目をそらした。'); s.unrest += 10; }
+      const people = [];
+      for (let i = 0; i < n; i++) people.push({ name: pickName(s), sick: r() < 0.25 });
+      s.pending.push({ id: s.nextPid++, type: 'wreck', day: s.day, expire: s.day + 3, people });
+      L.push(`難破船を見つけた。岩場に${n}人がしがみついている。（決めること）`);
+    }
   }
   // 来訪者
   if (r() < 0.04) {
-    if (s.policy.visitor === 'refuse') L.push('謎の来訪者の小舟を追い返した。');
-    else {
-      const t = r();
-      if (t < 0.4) {
-        if (s.food >= 10) { s.food -= 10; s.oil += 20; L.push('謎の来訪者が食料10と灯油20を交換していった。'); }
-        else L.push('謎の来訪者は取引できるものがないと去った。');
-      } else if (t < 0.7) {
-        if (watch > 0) L.push('謎の来訪者が倉庫に忍び込もうとしたが、見張りが追い払った。');
-        else { s.oil -= 15; s.food -= 10; L.push('謎の来訪者に灯油15と食料10を盗まれた。'); bad = true; }
-      } else { f.warned = 1; L.push('謎の来訪者が「次の嵐は厳しい」と告げて去った。'); }
-    }
+    const t = r();
+    const kind = t < 0.4 ? 'trader' : t < 0.7 ? 'thief' : 'prophet';
+    let look = kind;
+    if (r() > 0.7) { const o = Object.keys(LOOKS).filter(k => k !== kind); look = o[Math.floor(r() * 2)]; }
+    s.pending.push({ id: s.nextPid++, type: 'visitor', day: s.day, expire: s.day + 2, kind, look });
+    L.push('謎の来訪者の小舟が着いた。（決めること）');
   }
   // 腐敗
   if (r() < 0.03 + (s.food > 80 ? 0.08 : 0) + (f.afterStorm ? 0.08 : 0)) {
@@ -245,7 +291,12 @@ function simDay(s) {
     const sub = alive.filter(p => p.sick === 0 && p.strike === 0 && p.hp > 0).sort((a, b) => b.hp - a.hp)[0];
     if (sub) { roleOf.set(sub.id, 'light'); sub.hp = clamp(sub.hp - 10, 0, 100); keepers = 1; L.push(`灯りが揺らいだのに見張りが気づき、${sub.name}が灯室へ駆け上がった。`); bad = true; }
   }
-  const needOil = oilNeed(keepers, today.storm, today.fog);
+  let needOil = oilNeed(keepers, today.storm, today.fog && prep !== 'fog');
+  if (prep === 'fog') {
+    if (today.fog) L.push('霧への備えで、灯りを無駄なく保てた。');
+    else { needOil += 3; L.push('霧に備えて余分な灯をともしたが、霧は出なかった。'); }
+  }
+  if (f.tend) { needOil = Math.max(1, Math.round((needOil - 0.8 * f.tend) * 10) / 10); f.tend = 0; }
   s.dur = clamp(s.dur, -1, MAX.dur);
   let out = '';
   if (!alive.length) out = '島に灯りを守る者がいなくなった。';
@@ -283,6 +334,7 @@ function catchUp() {
 }
 function advance(n, el) {
   const entries = [];
+  if (n > 0) Object.keys(talks).forEach(k => delete talks[k]);
   for (let i = 0; i < n && S.status === 'play'; i++) entries.push(simDay(S));
   save();
   render();
@@ -297,6 +349,128 @@ function curWeather() {
   if (S.flags.fog > 0 || (S.today && S.today.fog)) return 'fog';
   return 'clear';
 }
+const CLUES = {
+  storm: ['西の空が鉛色に沈んでいる。', 'カモメが低く、陸のほうへ逃げていく。', 'うねりが長く、重くなってきた。'],
+  fog: ['風が止み、海が鏡のように静かだ。', '空気が湿って、遠くの岩がかすんで見える。'],
+  clear: ['空は高く、雲がゆるやかに流れている。', '風はおだやかで、波も小さい。']
+};
+function skyReading() {
+  const wx = rollWeather(S.seed, S.day, S.flags);
+  const truth = wx.storm ? 'storm' : wx.fog ? 'fog' : 'clear';
+  const watchers = S.residents.filter(p => effRole(p) === 'watch').length;
+  const acc = Math.min(0.95, 0.6 + 0.12 * watchers);
+  const r = rng(S.seed + S.day * 31337);
+  let shown = truth;
+  if (r() > acc) { const o = ['storm', 'fog', 'clear'].filter(x => x !== truth); shown = o[Math.floor(r() * 2)]; }
+  const list = CLUES[shown];
+  return { text: list[Math.floor(r() * list.length)], acc, watchers, cont: S.flags.storm > 0 };
+}
+function renderIsland() {
+  if (S.status !== 'play') { $('island').innerHTML = ''; return; }
+  let html = '';
+  S.pending.forEach(p => {
+    const left = p.expire - S.day;
+    if (p.type === 'wreck') {
+      const sick = p.people.some(q => q.sick);
+      html += `<div class="card urgent"><div class="h"><b>決めること：難破船</b><span>あと${left}日</span></div>
+        <p>岩場に${p.people.length}人がしがみついている。${sick ? '顔色の悪い者がいる。' : ''}助ければ食料${8 * p.people.length}が要る。待たせるほど弱っていく。</p>
+        <div class="seg"><button data-pend="${p.id}" data-ch="1">助ける</button><button data-pend="${p.id}" data-ch="0">見送る</button></div></div>`;
+    } else {
+      html += `<div class="card urgent"><div class="h"><b>決めること：謎の来訪者</b><span>あと${left}日</span></div>
+        <p>${LOOKS[p.look]}が、桟橋で返事を待っている。</p>
+        <div class="seg"><button data-pend="${p.id}" data-ch="1">迎える</button><button data-pend="${p.id}" data-ch="0">追い返す</button></div></div>`;
+    }
+  });
+  const sky = skyReading();
+  const prep = S.prep && S.prep.day === S.day ? S.prep.kind : 'none';
+  html += `<div class="card"><div class="h"><b>空と海の様子</b><span>見張り${sky.watchers}人・読みの確かさ${Math.round(sky.acc * 100)}%</span></div>
+    <p>${sky.cont ? '嵐はまだ居座りそうだ。' : sky.text}</p>
+    <div class="seg3">${[['storm', '嵐に備える'], ['fog', '霧に備える'], ['none', '備えない']].map(([k, t]) => `<button data-prep="${k}" class="${prep === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
+  const done = S.tendDay === S.day;
+  html += `<div class="card"><div class="h"><b>灯台の手入れ</b><span>${done ? '今日は済んだ' : '1日1回'}</span></div>
+    <button class="btn small" id="tendBtn" ${done ? 'disabled' : ''}>${done ? `手入れ済み（成功${S.lastTend || 0}回）` : '芯を切る'}</button></div>`;
+  $('island').innerHTML = html;
+}
+function decide(id, ok) {
+  const p = S.pending.find(x => x.id === id);
+  if (!p) return;
+  const L = [];
+  resolvePending(S, p, ok, L);
+  S.pending = S.pending.filter(x => x !== p);
+  const last = S.log[S.log.length - 1];
+  if (last) last.lines.push(...L.map(x => '【決断】' + x));
+  else S.log.push({ day: S.day, lines: L.map(x => '【決断】' + x), bad: false, w: 'clear' });
+  save(); render();
+  toast(L.join(''));
+}
+function toast(msg) {
+  openSheet(`<h2>決断</h2><div class="body"><p style="line-height:1.8">${msg}</p></div><button class="btn" id="closeSheet">島へ戻る</button>`);
+}
+
+/* ---------- 住人との会話 ---------- */
+const talks = {};
+function talkLine(p) {
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const role = effRole(p);
+  const eat = Math.ceil(S.residents.length * 2.5);
+  if (p.strike) return pick(['もう誰の言うことも聞かねえ。', '腹が減ってるのに働けるかよ。']);
+  if (p.sick) return pick(['熱が…灯りは、大丈夫か…', 'すまねえ、しばらく動けそうにない。']);
+  if (p.hp < 25) return pick(['足がもう、言うことを聞かない…', '少し、横にならせてくれ…']);
+  if (S.unrest >= 70 && p.hp < 70) return pick(['みんな陰でぼやいてる。そろそろ何か起きるぞ。', 'あんたのやり方に、ついていけないってやつがいる。']);
+  if (S.food < eat * 2) return pick(['米びつがもう底をつきそうだ。', '今夜の飯、足りるのか？']);
+  if (S.oil < 25 && role === 'light') return '油が心細い。このままじゃ何晩ももたない。';
+  if (S.dur < 35 && role === 'repair') return '壁のひびが広がってる。人手がほしい。';
+  if (S.unrest >= 40) return pick(['近ごろ、みんな口数が減ったな。', '誰かが夜中に倉庫の前をうろついてた。']);
+  if (p.id >= 5 && Math.random() < 0.5) return pick(['拾ってもらった命だ。何でもやるよ。', '海の上で、この灯りだけが見えていたんだ。']);
+  return pick({
+    light: ['灯りは俺が守る。', 'レンズを磨くと、海がよく見えるんだ。'],
+    watch: ['沖は静かだ…今のところはな。', '遠くに船影はない。'],
+    fish: ['今日は潮がいい。', '網が少しほつれてきた。'],
+    repair: ['釘が足りねえが、なんとかする。', 'この灯台、見た目より頑丈だぜ。'],
+    rest: ['ありがたい、少し休ませてもらうよ。', '波の音を聞いてると眠くなる。'],
+    collapse: ['…ちょっとだけ、目を閉じさせてくれ。']
+  }[role] || ['…']);
+}
+
+/* ---------- 灯台の手入れ ---------- */
+let mg = null;
+function openTend() {
+  mg = { round: 0, succ: 0, pos: 0, dir: 1, speed: 0.7, w: 0.22, z: 0.2 + Math.random() * 0.55, t: 0, done: false };
+  openSheet(`<h2>灯台の手入れ</h2><div class="sub">芯の焦げを切る。動く印が光の帯に入った瞬間に押す（3回）。成功するほど今夜の灯油が減り、灯台も少し直る。</div>
+    <div class="mg"><div class="zone" id="mgZone"></div><div class="mark" id="mgMark"></div></div>
+    <div class="sub" id="mgMsg">1回目</div><button class="btn" id="mgTap">切る</button>`);
+  placeZone();
+  requestAnimationFrame(mgLoop);
+}
+function placeZone() { const z = $('mgZone'); z.style.left = mg.z * 100 + '%'; z.style.width = mg.w * 100 + '%'; }
+function mgLoop(ts) {
+  if (!mg || mg.done || !$('mgMark')) return;
+  const dt = mg.t ? Math.min(0.05, (ts - mg.t) / 1000) : 0; mg.t = ts;
+  mg.pos += mg.dir * mg.speed * dt;
+  if (mg.pos > 1) { mg.pos = 1; mg.dir = -1; } if (mg.pos < 0) { mg.pos = 0; mg.dir = 1; }
+  $('mgMark').style.left = mg.pos * 100 + '%';
+  requestAnimationFrame(mgLoop);
+}
+function mgTap() {
+  if (!mg || mg.done) return;
+  const hit = mg.pos >= mg.z && mg.pos <= mg.z + mg.w;
+  if (hit) mg.succ++;
+  mg.round++;
+  if (mg.round >= 3) {
+    mg.done = true;
+    S.flags.tend = mg.succ; S.lastTend = mg.succ; S.tendDay = S.day;
+    S.dur = clamp(S.dur + mg.succ, 0, MAX.dur);
+    save();
+    $('mgMsg').textContent = `${hit ? '切れた！' : '外れた。'} ` + (mg.succ ? `成功${mg.succ}回：今夜の灯油−${(0.8 * mg.succ).toFixed(1)}、灯台の耐久＋${mg.succ}` : 'うまく切れず、効果はなかった。');
+    const b = $('mgTap'); b.id = 'closeSheet'; b.textContent = '島へ戻る';
+    render();
+    return;
+  }
+  mg.speed *= 1.4; mg.w *= 0.8; mg.z = Math.random() * (1 - mg.w);
+  placeZone();
+  $('mgMsg').textContent = `${hit ? '切れた！' : '外れた。'} ${mg.round + 1}回目`;
+}
+
 function renderSnd() {
   const b = $('sndBtn'), on = Snd.isOn();
   b.textContent = on ? '音 オン' : '音 オフ'; b.classList.toggle('on', on);
@@ -330,16 +504,16 @@ function render() {
     (keepers === 0 ? '<br><span class="warn">灯り番がいません。このままでは今夜灯りが消えます。</span>' : '') +
     (S.residents.some(p => effRole(p) === 'collapse') ? '<br><span class="warn">倒れそうな住人がいます。</span>' : '');
 
-  renderRes(); renderRules(); renderPol(); renderLog();
+  renderIsland(); renderRes(); renderRules(); renderPol(); renderLog();
   renderSnd(); Snd.setWeather(curWeather());
 }
 function renderRes() {
   $('p-res').innerHTML = S.residents.map(p => {
     const tags = (p.sick ? `<span class="tag red">病気 ${p.sick}日</span>` : '') + (p.strike ? `<span class="tag red">反乱中</span>` : '') + (effRole(p) === 'collapse' ? `<span class="tag red">倒れそう</span>` : '');
-    return `<div class="res"><div class="top"><span class="name">${p.name}${tags}</span><span style="font-size:13px;color:var(--muted)">体力 ${Math.round(p.hp)}</span></div>
+    return `<div class="res"><div class="top"><span class="name"><button class="tbtn" data-talk="${p.id}">${p.name}</button>${tags}</span><span style="font-size:13px;color:var(--muted)">体力 ${Math.round(p.hp)}</span></div>
     <div class="bar ${p.hp < 35 ? 'low' : ''}"><i style="width:${p.hp}%"></i></div>
-    <div class="roles">${ROLE_KEYS.map(k => `<button data-pid="${p.id}" data-role="${k}" class="${p.role === k ? 'on' : ''}">${ROLES[k]}</button>`).join('')}</div></div>`;
-  }).join('') || '<div class="entry">島には誰も残っていない。</div>';
+    <div class="roles">${ROLE_KEYS.map(k => `<button data-pid="${p.id}" data-role="${k}" class="${p.role === k ? 'on' : ''}">${ROLES[k]}</button>`).join('')}</div>${talks[p.id] ? `<div class="talk">「${talks[p.id]}」</div>` : ''}</div>`;
+  }).join('') + '<div class="help">名前をタップすると話せます。</div>' || '<div class="entry">島には誰も残っていない。</div>';
 }
 function opt(list, cur) { return list.map(([v, t]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${t}</option>`).join(''); }
 function renderRules() {
@@ -357,8 +531,8 @@ function renderRules() {
 function renderPol() {
   const seg = (key, a, b) => `<div class="seg"><button data-pol="${key}" data-val="${a[0]}" class="${S.policy[key] === a[0] ? 'on' : ''}">${a[1]}</button><button data-pol="${key}" data-val="${b[0]}" class="${S.policy[key] === b[0] ? 'on' : ''}">${b[1]}</button></div>`;
   $('p-pol').innerHTML =
-    `<div class="pol"><p>難破船を見つけたら（助けると住人が増えるが、食料が減り病気も持ち込まれやすい。見送ると不満が増す）</p>${seg('wreck', ['save', '助ける'], ['ignore', '見送る'])}</div>` +
-    `<div class="pol"><p>謎の来訪者が来たら（取引・盗み・予言のどれか。見張りがいれば盗みは防げる）</p>${seg('visitor', ['welcome', '迎える'], ['refuse', '追い返す'])}</div>` +
+    `<div class="pol"><p>難破船を見つけて、決めないまま3日たったら（助けると住人が増えるが、食料が減り病気も持ち込まれやすい。見送ると不満が増す）</p>${seg('wreck', ['save', '助ける'], ['ignore', '見送る'])}</div>` +
+    `<div class="pol"><p>謎の来訪者が来て、決めないまま2日たったら（商人・盗人・予言者のどれか。見た目は当てにならないこともある。見張りがいれば盗みは防げる）</p>${seg('visitor', ['welcome', '迎える'], ['refuse', '追い返す'])}</div>` +
     `<div class="help">嵐のあとは難破船と食料の腐敗が増え、腐敗や助けた人から病気が広がり、病気と空腹は不満を高め、不満が限界を超えると反乱が起きます。反乱の夜に見張りがいないと灯室が襲われます。</div>`;
 }
 function entryHtml(e) { return `<div class="entry ${e.bad ? 'bad' : ''}"><div class="d">第${e.day}日 ${e.w === 'storm' ? '嵐' : e.w === 'fog' ? '霧' : '晴れ'}</div>${e.lines.join('<br>')}</div>`; }
@@ -373,7 +547,7 @@ function closeSheet() { $('modal').classList.remove('on'); if (S.status !== 'pla
 function showJournal(entries, el) {
   const h = Math.floor(el / HOUR), m = Math.floor((el % HOUR) / 60000);
   const away = h ? `${h}時間${m}分` : `${m}分`;
-  openSheet(`<h2>灯守の日誌</h2><div class="sub">留守の${away}のあいだに、${entries.length}日が過ぎた。</div>
+  openSheet(`<h2>灯守の日誌</h2><div class="sub">留守の${away}のあいだに、${entries.length}日が過ぎた。${S.pending.length && S.status === 'play' ? `決めることが${S.pending.length}件ある。` : ''}</div>
     <div class="body">${entries.map(entryHtml).join('')}</div>
     <button class="btn" id="closeSheet">${S.status === 'play' ? '島へ戻る' : '結末を見る'}</button>`);
 }
@@ -396,7 +570,18 @@ document.addEventListener('click', e => {
     return;
   }
   if (S.status !== 'play' && !['restart', 'closeSheet', 'resetBtn'].includes(t.id)) return;
-  if (t.dataset.role) {
+  if (t.dataset.talk) {
+    const p = S.residents.find(x => x.id === +t.dataset.talk);
+    if (p) { talks[p.id] = talkLine(p); renderRes(); }
+  } else if (t.dataset.pend) {
+    decide(+t.dataset.pend, t.dataset.ch === '1');
+  } else if (t.dataset.prep) {
+    S.prep = { kind: t.dataset.prep, day: S.day }; save(); renderIsland();
+  } else if (t.id === 'tendBtn') {
+    openTend();
+  } else if (t.id === 'mgTap') {
+    mgTap();
+  } else if (t.dataset.role) {
     const p = S.residents.find(x => x.id === +t.dataset.pid);
     if (p) { p.role = t.dataset.role; save(); render(); }
   } else if (t.dataset.add) {

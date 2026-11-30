@@ -70,6 +70,20 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
 .end h2{font-size:24px}
 .snd{background:#140b1c;color:var(--muted);border:1px solid var(--line);border-radius:7px;padding:4px 9px;font-size:12px;font-family:inherit;margin-right:10px;vertical-align:middle}
 .snd.on{color:var(--amber);border-color:var(--amber)}
+.card{background:var(--panel);border-radius:10px;padding:10px;margin-bottom:8px}
+.card .h{display:flex;justify-content:space-between;font-size:13px;color:var(--muted);margin-bottom:6px}
+.card .h b{color:var(--amber);font-weight:500}
+.card p{margin:0 0 8px;font-size:14px;line-height:1.7}
+.card.urgent{border:1px solid var(--orange)}
+.seg3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.seg3 button{background:#140b1c;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:8px 0;font-family:inherit;font-size:13px}
+.seg3 button.on{background:var(--orange);border-color:var(--orange);color:#1a1024}
+.tbtn{background:none;border:0;color:var(--text);font:inherit;font-size:16px;padding:0;text-decoration:underline dotted var(--muted);text-underline-offset:4px}
+.talk{margin-top:8px;font-size:13px;background:#140b1c;border-radius:8px;padding:7px 10px;line-height:1.6}
+.mg{position:relative;height:38px;background:#140b1c;border-radius:8px;margin:14px 0 8px;overflow:hidden}
+.mg .zone{position:absolute;top:0;bottom:0;background:rgba(255,217,104,.35)}
+.mg .mark{position:absolute;top:3px;bottom:3px;width:5px;margin-left:-2px;background:#ffd968;border-radius:2px}
+.btn:disabled{opacity:.45}
 .debug{display:none;gap:6px;margin:8px 0}
 .debug.on{display:flex}
 </style>
@@ -89,6 +103,7 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
     <button class="btn small ghost" data-ff="8">+8日</button>
     <button class="btn small ghost" data-ff="24">+24日</button>
   </div>
+  <section id="island"></section>
   <nav id="tabs">
     <button data-tab="res" class="on">住人</button>
     <button data-tab="rules">指示札</button>
