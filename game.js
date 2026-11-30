@@ -334,11 +334,12 @@ function catchUp() {
 }
 function advance(n, el) {
   const entries = [];
+  const before = { oil: S.oil, food: S.food, dur: S.dur, n: S.residents.length };
   if (n > 0) Object.keys(talks).forEach(k => delete talks[k]);
   for (let i = 0; i < n && S.status === 'play'; i++) entries.push(simDay(S));
   save();
   render();
-  if (entries.length) showJournal(entries, el);
+  if (entries.length) showJournal(entries, el, before);
   else if (S.status !== 'play') showEnd();
 }
 
@@ -365,6 +366,15 @@ function skyReading() {
   const list = CLUES[shown];
   return { text: list[Math.floor(r() * list.length)], acc, watchers, cont: S.flags.storm > 0 };
 }
+function prepDone() { return !!(S.prep && S.prep.day === S.day); }
+function renderTasks() {
+  if (S.status !== 'play') { $('tasks').innerHTML = ''; return; }
+  const n = S.pending.length, p = prepDone(), t = S.tendDay === S.day;
+  $('tasks').innerHTML =
+    `<button data-jump="c-decide" class="${n ? 'todo' : ''}">決断：${n ? `未 ${n}件` : 'なし'}</button>` +
+    `<button data-jump="c-sky" class="${p ? '' : 'todo'}">備え：${p ? '済' : '未確認'}</button>` +
+    `<button data-jump="c-tend" class="${t ? '' : 'todo'}">手入れ：${t ? '済' : '未'}</button>`;
+}
 function renderIsland() {
   if (S.status !== 'play') { $('island').innerHTML = ''; return; }
   let html = '';
@@ -372,23 +382,23 @@ function renderIsland() {
     const left = p.expire - S.day;
     if (p.type === 'wreck') {
       const sick = p.people.some(q => q.sick);
-      html += `<div class="card urgent"><div class="h"><b>決めること：難破船</b><span>あと${left}日</span></div>
+      html += `<div class="card urgent" ${S.pending[0] === p ? 'id="c-decide"' : ''}><div class="h"><b>決めること：難破船</b><span>あと${left}日</span></div>
         <p>岩場に${p.people.length}人がしがみついている。${sick ? '顔色の悪い者がいる。' : ''}助ければ食料${8 * p.people.length}が要る。待たせるほど弱っていく。</p>
         <div class="seg"><button data-pend="${p.id}" data-ch="1">助ける</button><button data-pend="${p.id}" data-ch="0">見送る</button></div></div>`;
     } else {
-      html += `<div class="card urgent"><div class="h"><b>決めること：謎の来訪者</b><span>あと${left}日</span></div>
+      html += `<div class="card urgent" ${S.pending[0] === p ? 'id="c-decide"' : ''}><div class="h"><b>決めること：謎の来訪者</b><span>あと${left}日</span></div>
         <p>${LOOKS[p.look]}が、桟橋で返事を待っている。</p>
         <div class="seg"><button data-pend="${p.id}" data-ch="1">迎える</button><button data-pend="${p.id}" data-ch="0">追い返す</button></div></div>`;
     }
   });
   const sky = skyReading();
-  const prep = S.prep && S.prep.day === S.day ? S.prep.kind : 'none';
-  html += `<div class="card"><div class="h"><b>空と海の様子</b><span>見張り${sky.watchers}人・読みの確かさ${Math.round(sky.acc * 100)}%</span></div>
+  const prep = prepDone() ? S.prep.kind : '';
+  html += `<div class="card ${prep ? '' : 'need'}" id="c-sky"><div class="h"><b>空と海の様子</b><span>見張り${sky.watchers}人・読みの確かさ${Math.round(sky.acc * 100)}%</span></div>
     <p>${sky.cont ? '嵐はまだ居座りそうだ。' : sky.text}</p>
     <div class="seg3">${[['storm', '嵐に備える'], ['fog', '霧に備える'], ['none', '備えない']].map(([k, t]) => `<button data-prep="${k}" class="${prep === k ? 'on' : ''}">${t}</button>`).join('')}</div></div>`;
   const done = S.tendDay === S.day;
-  html += `<div class="card"><div class="h"><b>灯台の手入れ</b><span>${done ? '今日は済んだ' : '1日1回'}</span></div>
-    <button class="btn small" id="tendBtn" ${done ? 'disabled' : ''}>${done ? `手入れ済み（成功${S.lastTend || 0}回）` : '芯を切る'}</button></div>`;
+  html += done ? `<div class="done1" id="c-tend">灯台の手入れ：完了（成功${S.lastTend || 0}回）</div>`
+    : `<div class="card need" id="c-tend"><div class="h"><b>灯台の手入れ</b><span>1日1回</span></div><button class="btn small" id="tendBtn">芯を切る</button></div>`;
   $('island').innerHTML = html;
 }
 function decide(id, ok) {
@@ -497,14 +507,18 @@ function render() {
   const need = oilNeed(keepers, false, false);
   const gain = fishers * 3;
   const eat = Math.ceil(S.residents.length * 2.5);
-  const unrestTxt = S.unrest >= 70 ? '<span class="warn">かなり高い</span>' : S.unrest >= 40 ? '高め' : '落ち着いている';
+  const u = clamp(S.unrest, 0, 100);
+  const uTxt = u >= 85 ? '反乱寸前' : u >= 70 ? '危険' : u >= 40 ? '高め' : '落ち着いている';
+  const uCol = u >= 70 ? 'var(--red)' : u >= 40 ? 'var(--orange)' : 'var(--amber)';
+  $('unrest').className = 'unrest' + (u >= 85 && S.status === 'play' ? ' danger' : '');
+  $('unrest').innerHTML = `<div class="lbl"><span>住人の不満</span><span style="color:${uCol}">${uTxt}</span></div><div class="bar"><i style="width:${Math.max(3, u)}%;background:${uCol}"></i></div>`;
   $('forecast').innerHTML =
     `晴れの夜の見込み：灯油 <b>−${need}</b>（漁で+${gain}）、食料 <b>−${eat}</b>（漁で+${fishers * 10}）<br>` +
-    `住人 <b>${S.residents.length}人</b>・不満 ${unrestTxt}` +
+    `住人 <b>${S.residents.length}人</b>` +
     (keepers === 0 ? '<br><span class="warn">灯り番がいません。このままでは今夜灯りが消えます。</span>' : '') +
     (S.residents.some(p => effRole(p) === 'collapse') ? '<br><span class="warn">倒れそうな住人がいます。</span>' : '');
 
-  renderIsland(); renderRes(); renderRules(); renderPol(); renderLog();
+  renderTasks(); renderIsland(); renderRes(); renderRules(); renderPol(); renderLog();
   renderSnd(); Snd.setWeather(curWeather());
 }
 function renderRes() {
@@ -522,10 +536,9 @@ function renderRules() {
     if (!r) return `<div class="rule"><div class="h"><span>指示札${i + 1}</span></div><button class="btn small ghost" data-add="${i}">＋ 札を置く</button></div>`;
     const c = CONDS[r.cond];
     return `<div class="rule"><div class="h"><span>指示札${i + 1}</span><button class="btn small ghost" data-del="${i}">外す</button></div>
-      もし <select data-i="${i}" data-k="cond">${opt(Object.keys(CONDS).map(k => [k, CONDS[k].t]), r.cond)}</select>
-      ${c.v ? `<select data-i="${i}" data-k="val">${opt(THRESH.map(t => [t, t]), r.val)}</select> 以下なら` : 'なら'}<br>
-      <select data-i="${i}" data-k="from">${opt(roleList, r.from)}</select> の1人を
-      <select data-i="${i}" data-k="to">${opt(roleList, r.to)}</select> へ回す</div>`;
+      <div class="row">もし <select class="wide" data-i="${i}" data-k="cond">${opt(Object.keys(CONDS).map(k => [k, CONDS[k].t]), r.cond)}</select></div>
+      <div class="row">${c.v ? `<select data-i="${i}" data-k="val">${opt(THRESH.map(t => [t, t]), r.val)}</select> 以下なら、` : 'なら、'}</div>
+      <div class="row"><select data-i="${i}" data-k="from">${opt(roleList, r.from)}</select> の1人を <select data-i="${i}" data-k="to">${opt(roleList, r.to)}</select> へ回す</div></div>`;
   }).join('') + '<div class="help">指示札は毎日、上から順に確かめます。条件を満たした日だけ、その日に限り1人を別の役割へ回します。休みへ回すときは一番疲れた人、それ以外は一番元気な人が選ばれます。</div>';
 }
 function renderPol() {
@@ -535,7 +548,27 @@ function renderPol() {
     `<div class="pol"><p>謎の来訪者が来て、決めないまま2日たったら（商人・盗人・予言者のどれか。見た目は当てにならないこともある。見張りがいれば盗みは防げる）</p>${seg('visitor', ['welcome', '迎える'], ['refuse', '追い返す'])}</div>` +
     `<div class="help">嵐のあとは難破船と食料の腐敗が増え、腐敗や助けた人から病気が広がり、病気と空腹は不満を高め、不満が限界を超えると反乱が起きます。反乱の夜に見張りがいないと灯室が襲われます。</div>`;
 }
-function entryHtml(e) { return `<div class="entry ${e.bad ? 'bad' : ''}"><div class="d">第${e.day}日 ${e.w === 'storm' ? '嵐' : e.w === 'fog' ? '霧' : '晴れ'}</div>${e.lines.join('<br>')}</div>`; }
+const CRIT = ['反乱', '帰らぬ人', '灯りが消え', '灯りが揺らいだ', '嵐が来た', '盗まれ', '食料が足りず', '灯室に押し入', '倒れ込んだ', 'くすぶって'];
+const EVT = ['補給船', '難破船', '来訪者', '熱', '病', '腐った', '予言', '決断', '備え', '指示札'];
+function lineHtml(x) {
+  if (CRIT.some(k => x.includes(k))) return `<span class="ln crit"><span class="lab">危機</span>${x}</span>`;
+  if (EVT.some(k => x.includes(k))) return `<span class="ln ev"><span class="lab ev">出来事</span>${x}</span>`;
+  return `<span class="ln norm">${x}</span>`;
+}
+function entryHtml(e) { return `<div class="entry ${e.bad ? 'bad' : ''}"><div class="d">第${e.day}日 ${e.w === 'storm' ? '嵐' : e.w === 'fog' ? '霧' : '晴れ'}</div>${e.lines.map(lineHtml).join('')}</div>`; }
+function summaryHtml(entries, before) {
+  const storms = entries.filter(e => e.w === 'storm').length, fogs = entries.filter(e => e.w === 'fog').length;
+  const all = entries.flatMap(e => e.lines);
+  const deaths = all.filter(x => x.includes('帰らぬ人')).length;
+  const revolts = all.filter(x => x.includes('反乱が起きた')).length;
+  const d = (a, b) => { const v = Math.round(a - b); return v > 0 ? `+${v}` : `${v}`; };
+  const parts = [`${entries.length}日経過`];
+  if (storms) parts.push(`嵐${storms}日`); if (fogs) parts.push(`霧${fogs}日`);
+  const lines = [parts.join('／'), `灯油 ${d(S.oil, before.oil)}／食料 ${d(S.food, before.food)}／耐久 ${d(S.dur, before.dur)}／住人 ${S.residents.length}人（${d(S.residents.length, before.n)}）`];
+  const bad = []; if (deaths) bad.push(`死者${deaths}人`); if (revolts) bad.push(`反乱${revolts}回`);
+  if (bad.length) lines.push(`<span style="color:var(--red)">${bad.join('／')}</span>`);
+  return `<div class="sum">${lines.join('<br>')}</div>`;
+}
 function renderLog() {
   const l = S.log.slice(-40).reverse();
   $('p-log').innerHTML = l.length ? l.map(entryHtml).join('') : '<div class="entry">まだ日誌はない。アプリを閉じると、島の時間が動き出す。</div>';
@@ -544,11 +577,11 @@ function renderLog() {
 /* ---------- モーダル ---------- */
 function openSheet(html) { $('sheet').innerHTML = html; $('modal').classList.add('on'); }
 function closeSheet() { $('modal').classList.remove('on'); if (S.status !== 'play') showEnd(); }
-function showJournal(entries, el) {
+function showJournal(entries, el, before) {
   const h = Math.floor(el / HOUR), m = Math.floor((el % HOUR) / 60000);
   const away = h ? `${h}時間${m}分` : `${m}分`;
   openSheet(`<h2>灯守の日誌</h2><div class="sub">留守の${away}のあいだに、${entries.length}日が過ぎた。${S.pending.length && S.status === 'play' ? `決めることが${S.pending.length}件ある。` : ''}</div>
-    <div class="body">${entries.map(entryHtml).join('')}</div>
+    <div class="body">${before ? summaryHtml(entries, before) : ''}${entries.map(entryHtml).join('')}</div>
     <button class="btn" id="closeSheet">${S.status === 'play' ? '島へ戻る' : '結末を見る'}</button>`);
 }
 function showEnd() {
@@ -567,12 +600,19 @@ document.addEventListener('click', e => {
     tab = t.dataset.tab;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b === t));
     document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === 'p-' + tab));
+    const y = $('tabsTop').getBoundingClientRect().top + window.scrollY - 8;
+    if (window.scrollY < y - 40 || window.scrollY > y) window.scrollTo({ top: y, behavior: 'smooth' });
+    return;
+  }
+  if (t.dataset.jump) {
+    const el = $(t.dataset.jump);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
     return;
   }
   if (S.status !== 'play' && !['restart', 'closeSheet', 'resetBtn'].includes(t.id)) return;
   if (t.dataset.talk) {
     const p = S.residents.find(x => x.id === +t.dataset.talk);
-    if (p) { talks[p.id] = talkLine(p); renderRes(); }
+    if (p) { talks[p.id] = talkLine(p); talkMark = { id: p.id, until: performance.now() + 4000 }; renderRes(); }
   } else if (t.dataset.pend) {
     decide(+t.dataset.pend, t.dataset.ch === '1');
   } else if (t.dataset.prep) {
@@ -622,8 +662,16 @@ setInterval(() => { if (document.visibilityState === 'visible') { S.lastSeen = D
 const cv = $('scene'), cx = cv.getContext('2d');
 const W = 160, H = 100;
 function px(x, y, w, h, c) { cx.fillStyle = c; cx.fillRect(Math.round(x), Math.round(y), w, h); }
-const POS = { light: [[56, 30], [60, 30], [52, 30]], watch: [[96, 56], [100, 56]], repair: [[48, 62], [66, 62], [44, 62]], rest: [[28, 62], [32, 62], [24, 62], [36, 62], [20, 62]] };
+let talkMark = null;
+const POS = {
+  light: [[54, 24], [58, 24], [61, 24]], watch: [[98, 54], [102, 54], [94, 54]],
+  repair: [[48, 51], [66, 51], [44, 51], [70, 51]], rest: [[40, 53], [43, 53], [17, 53], [20, 53], [14, 53]],
+  down: [[38, 57], [16, 57], [42, 59], [12, 59], [20, 59]], pier: [[88, 55], [91, 55], [85, 55]]
+};
 function drawPerson(x, y, c) { px(x, y, 2, 2, '#f3d2b0'); px(x, y + 2, 2, 3, c); }
+function drawSit(x, y, c) { px(x, y + 2, 2, 2, '#f3d2b0'); px(x, y + 4, 3, 1, c); }
+function drawLying(x, y, c) { px(x, y, 2, 2, '#f3d2b0'); px(x + 2, y, 4, 2, c); }
+function drawMark(x, y) { px(x - 1, y - 5, 4, 1, '#ffd968'); px(x, y - 4, 2, 1, '#ffd968'); }
 function draw(t) {
   const st = S.status;
   const w = curWeather();
@@ -650,24 +698,33 @@ function draw(t) {
     cx.lineTo(58 + sx * len, 14); cx.lineTo(58 + sx * len, 38); cx.closePath(); cx.fill();
     cx.globalAlpha = 1;
   } else px(52, 24, 12, 4, '#3b2148');
-  // 住人
-  const used = {};
-  const col = { watch: '#8fd18a', repair: '#7aa7ff', light: '#ffd968', rest: '#c9a9b8', fish: '#e9774a', sick: '#ff6b6b', strike: '#ff6b6b', collapse: '#c9a9b8' };
-  let fishN = 0;
+  // 住人（役割ごとの定位置と動き）
+  const used = {}, at = {};
+  const col = { watch: '#8fd18a', repair: '#7aa7ff', light: '#1a1024', rest: '#c9a9b8', fish: '#e9774a', sick: '#ff6b6b', strike: '#ff6b6b', collapse: '#c9a9b8' };
+  const slot = key => { used[key] = (used[key] || 0); const l = POS[key], i = used[key]++; const [x, y] = l[i % l.length]; return [x + Math.floor(i / l.length) * 3, y]; };
+  const fishers = [];
   S.residents.forEach(p => {
-    let r = effRole(p);
-    if (r === 'fish') { fishN++; return; }
-    const key = ['sick', 'strike', 'collapse'].includes(r) ? 'rest' : r;
-    used[key] = (used[key] || 0);
-    const list = POS[key]; const i = used[key]++;
-    const [x, y] = list[i % list.length];
-    drawPerson(x + Math.floor(i / list.length) * 3, y - (key === 'light' ? 0 : 5), col[r]);
+    const r = effRole(p);
+    if (r === 'fish') { fishers.push(p); return; }
+    if (r === 'light') { const [x, y] = slot('light'); px(x, y, 2, 4, '#1a1024'); at[p.id] = [x, y]; return; }
+    if (r === 'rest' || r === 'collapse') { const [x, y] = slot('rest'); drawSit(x, y, col[r]); at[p.id] = [x, y + 2]; return; }
+    if (r === 'sick' || r === 'strike') { const [x, y] = slot('down'); drawLying(x, y, col[r]); at[p.id] = [x + 2, y]; return; }
+    const [x, y] = slot(r); drawPerson(x, y, col[r]); at[p.id] = [x, y];
+    if (r === 'watch' && st !== 'over') { const g = (t / 40 + x * 7) % 40; px(x + 3 + g, y + 1, 1, 1, '#ffe3a8'); }
+    if (r === 'repair' && Math.floor(t / 300 + x) % 7 === 0) { px(x + 2, y + 1, 1, 1, '#ffb347'); px(x + 3, y, 1, 1, '#ffd968'); px(x + 1, y - 1, 1, 1, '#ffb347'); }
   });
-  if (fishN && !storm) {
-    const bx = 112 + Math.sin(t / 900) * 4, by = 74 + Math.sin(t / 500);
-    px(bx, by, 16, 3, '#1a1024'); px(bx + 2, by + 3, 12, 1, '#1a1024');
-    for (let i = 0; i < fishN; i++) drawPerson(bx + 3 + i * 4, by - 5, col.fish);
+  if (fishers.length) {
+    if (!storm) {
+      const bx = 112 + Math.sin(t / 900) * 4, by = 74 + Math.sin(t / 500);
+      px(bx, by, 16, 3, '#1a1024'); px(bx + 2, by + 3, 12, 1, '#1a1024');
+      fishers.forEach((p, i) => {
+        const x = bx + 3 + (i % 3) * 4 + Math.floor(i / 3) * 2, y = by - 5;
+        drawPerson(x, y, col.fish); at[p.id] = [x, y];
+        if (i === 0) { cx.strokeStyle = '#f3d2b0'; cx.lineWidth = 1; cx.beginPath(); cx.moveTo(x + 2.5, y + 2); cx.lineTo(x + 9, y - 3); cx.lineTo(x + 10, by + 6); cx.stroke(); const rr = (t / 300) % 6; px(x + 10 - rr, by + 7, 1 + rr * 2, 1, '#e9774a'); }
+      });
+    } else fishers.forEach(p => { const [x, y] = slot('pier'); drawPerson(x, y, col.fish); at[p.id] = [x, y]; });
   }
+  if (talkMark && performance.now() < talkMark.until && at[talkMark.id] && Math.floor(t / 250) % 2 === 0) { const [x, y] = at[talkMark.id]; drawMark(x, y); }
   if (storm) { cx.fillStyle = '#c9a9b8'; for (let i = 0; i < 40; i++) { const rx = (i * 37 + t / 6) % W, ry = (i * 53 + t / 4) % H; cx.fillRect(rx, ry, 1, 3); } }
   if (fog) { cx.globalAlpha = 0.45; px(0, 30, W, 50, '#e8d8e0'); cx.globalAlpha = 1; }
   requestAnimationFrame(draw);

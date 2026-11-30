@@ -33,9 +33,30 @@ canvas#scene{width:100%;aspect-ratio:16/10;image-rendering:pixelated;image-rende
 .forecast{background:var(--panel);border-radius:10px;padding:8px 10px;font-size:13px;color:var(--muted);margin-bottom:10px;line-height:1.6}
 .forecast b{color:var(--text)}
 .forecast .warn{color:var(--red)}
-nav{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-bottom:10px}
-nav button{background:var(--panel);color:var(--muted);border:0;border-radius:8px;padding:10px 0;font-size:14px;font-family:inherit}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;background:rgba(26,16,36,.96);border-top:1px solid var(--line);padding:6px 12px calc(env(safe-area-inset-bottom) + 6px)}
+nav .in{max-width:520px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+nav button{background:var(--panel);color:var(--muted);border:0;border-radius:8px;padding:11px 0;font-size:14px;font-family:inherit;position:relative}
 nav button.on{background:var(--panel2);color:var(--amber)}
+body{padding-bottom:calc(env(safe-area-inset-bottom) + 76px)}
+.tasks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-bottom:8px}
+.tasks button{background:#140b1c;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:7px 0;font-size:12px;font-family:inherit}
+.tasks button.todo{background:var(--orange);border-color:var(--orange);color:#1a1024}
+.unrest{background:var(--panel);border-radius:10px;padding:8px 10px;margin-bottom:10px;border:1px solid transparent}
+.unrest .lbl{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.unrest .bar i{transition:width .4s}
+.unrest.danger{animation:blink 1.6s ease-in-out infinite}
+@keyframes blink{50%{border-color:var(--red)}}
+.done1{background:var(--panel);border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:13px;color:var(--muted)}
+.card.need{border:1px dashed var(--orange)}
+.rule .row{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:4px 0}
+.rule .row select.wide{flex:1;min-width:0}
+.ln{display:block;padding:2px 0}
+.ln.crit{border-left:3px solid var(--red);background:rgba(122,42,51,.35);padding:3px 8px;margin:3px 0;border-radius:0}
+.ln.ev{border-left:3px solid var(--orange);padding:2px 8px;margin:2px 0;border-radius:0}
+.ln.norm{color:var(--muted)}
+.lab{font-size:11px;padding:1px 6px;border-radius:6px;margin-right:6px;background:#7a2a33;color:var(--text)}
+.lab.ev{background:#5a2e5c}
+.sum{background:var(--panel2);border-radius:10px;padding:9px 11px;margin-bottom:8px;font-size:14px;line-height:1.7}
 .panel{display:none}.panel.on{display:block}
 .res{background:var(--panel);border-radius:10px;padding:10px;margin-bottom:8px}
 .res .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}
@@ -97,19 +118,16 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
   <canvas id="scene" width="160" height="100"></canvas>
   <div class="weather" id="weather"></div>
   <div class="gauges" id="gauges"></div>
+  <div class="unrest" id="unrest"></div>
   <div class="forecast" id="forecast"></div>
+  <div class="tasks" id="tasks"></div>
   <div class="debug" id="debug">
     <button class="btn small ghost" data-ff="1">+1日</button>
     <button class="btn small ghost" data-ff="8">+8日</button>
     <button class="btn small ghost" data-ff="24">+24日</button>
   </div>
   <section id="island"></section>
-  <nav id="tabs">
-    <button data-tab="res" class="on">住人</button>
-    <button data-tab="rules">指示札</button>
-    <button data-tab="pol">方針</button>
-    <button data-tab="log">日誌</button>
-  </nav>
+  <div id="tabsTop"></div>
   <section class="panel on" id="p-res"></section>
   <section class="panel" id="p-rules"></section>
   <section class="panel" id="p-pol"></section>
@@ -117,6 +135,12 @@ select{background:#140b1c;color:var(--text);border:1px solid var(--line);border-
   <div class="help">アプリを開いている間、島の時間は止まります。閉じている間だけ進み、現実の1時間で島の1日が過ぎます。灯りが一晩でも消えたら終わり。100日守り抜けば任期満了です。<br><button class="btn small ghost" id="resetBtn" style="margin-top:8px">最初からやり直す</button></div>
 </div>
 
+<nav id="tabs"><div class="in">
+  <button data-tab="res" class="on">住人</button>
+  <button data-tab="rules">指示札</button>
+  <button data-tab="pol">方針</button>
+  <button data-tab="log">日誌</button>
+</div></nav>
 <div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
 
 <script src="sound.js"></script>
