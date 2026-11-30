@@ -2,14 +2,14 @@
 const HOUR = 3600000;
 const GOAL = 100;
 const KEY = 'himori-save-v1';
-const APP_VERSION = '1.5';
+const APP_VERSION = '1.6';
 const ROLES = { watch: '見張り', fish: '漁', repair: '修理', light: '灯り番', rest: '休み' };
 const ROLE_KEYS = ['watch', 'fish', 'repair', 'light', 'rest'];
 const NAMES = ['源次', '千代', '鉄平', 'お凛', '浜吉'];
 const EXTRA = ['弥助', 'おとき', '権六', '小春', '与市', 'お菊', '佐吉', 'たえ', '文蔵', 'おまつ', '勘太', 'おせん'];
 const CONDS = {
   oil_lt: { t: '灯油が', v: true }, food_lt: { t: '食料が', v: true }, dur_lt: { t: '灯台の耐久が', v: true },
-  hp_lt: { t: '体力の平均が', v: true }, storm: { t: '嵐の日', v: false }, fog: { t: '霧の日', v: false },
+  hp_any: { t: '誰かの体力が', v: true }, storm: { t: '嵐の日', v: false }, fog: { t: '霧の日', v: false },
   sick: { t: '病人がいる日', v: false }, unrest: { t: '不満が高まった日', v: false }
 };
 const THRESH = [20, 30, 40, 50, 60];
@@ -50,6 +50,7 @@ function load() {
     if (d && d.v === 1) {
       d.pending = d.pending || []; d.prep = d.prep || null; d.tendDay = d.tendDay || 0; d.nextPid = d.nextPid || 1;
       d.flags.tend = d.flags.tend || 0;
+      d.rules.forEach(r => { if (r && r.cond === 'hp_lt') { r.cond = 'hp_any'; r.to = 'rest'; } });
       return d;
     }
   } catch (e) { }
@@ -75,7 +76,7 @@ function condMet(s, rule, today) {
     case 'oil_lt': return s.oil <= rule.val;
     case 'food_lt': return s.food <= rule.val;
     case 'dur_lt': return s.dur <= rule.val;
-    case 'hp_lt': return avgHp(s) <= rule.val;
+    case 'hp_any': return s.residents.some(p => p.hp <= rule.val);
     case 'storm': return today.storm;
     case 'fog': return today.fog;
     case 'sick': return s.residents.some(r => r.sick > 0);
@@ -160,7 +161,17 @@ function simDay(s) {
   const alive = s.residents;
   const roleOf = new Map(alive.map(p => [p.id, effRole(p)]));
   s.rules.forEach((rule, i) => {
-    if (!rule || rule.from === rule.to || !condMet(s, rule, today)) return;
+    if (!rule || !condMet(s, rule, today)) return;
+    if (rule.cond === 'hp_any') {
+      alive.filter(p => p.hp <= rule.val && p.sick === 0 && p.strike === 0 && roleOf.get(p.id) !== rule.to
+        && !(roleOf.get(p.id) === 'collapse' && rule.to !== 'rest')).forEach(p => {
+        const from = roleOf.get(p.id) === 'collapse' ? 'rest' : roleOf.get(p.id);
+        roleOf.set(p.id, rule.to);
+        L.push(`指示札${i + 1}：体力の落ちた${p.name}（${Math.round(p.hp)}）が${ROLES[from]}から${ROLES[rule.to]}へ回った。`);
+      });
+      return;
+    }
+    if (rule.from === rule.to) return;
     const cands = alive.filter(p => roleOf.get(p.id) === rule.from);
     if (!cands.length) return;
     cands.sort((a, b) => rule.to === 'rest' ? a.hp - b.hp : b.hp - a.hp);
@@ -539,8 +550,8 @@ function renderRules() {
     return `<div class="rule"><div class="h"><span>指示札${i + 1}</span><button class="btn small ghost" data-del="${i}">外す</button></div>
       <div class="row">もし <select class="wide" data-i="${i}" data-k="cond">${opt(Object.keys(CONDS).map(k => [k, CONDS[k].t]), r.cond)}</select></div>
       <div class="row">${c.v ? `<select data-i="${i}" data-k="val">${opt(THRESH.map(t => [t, t]), r.val)}</select> 以下なら、` : 'なら、'}</div>
-      <div class="row"><select data-i="${i}" data-k="from">${opt(roleList, r.from)}</select> の1人を <select data-i="${i}" data-k="to">${opt(roleList, r.to)}</select> へ回す</div></div>`;
-  }).join('') + '<div class="help">指示札は毎日、上から順に確かめます。条件を満たした日だけ、その日に限り1人を別の役割へ回します。休みへ回すときは一番疲れた人、それ以外は一番元気な人が選ばれます。</div>';
+      <div class="row">${r.cond === 'hp_any' ? 'その人を' : `<select data-i="${i}" data-k="from">${opt(roleList, r.from)}</select> の1人を`} <select data-i="${i}" data-k="to">${opt(roleList, r.to)}</select> へ回す</div></div>`;
+  }).join('') + '<div class="help">指示札は毎日、上から順に確かめます。条件を満たした日だけ、その日に限り別の役割へ回します。「誰かの体力が」の札は、その数値以下になった住人を全員それぞれ回します。役割から回す札では、休みへ回すときは一番疲れた人、それ以外は一番元気な人が選ばれます。</div>';
 }
 function renderPol() {
   const seg = (key, a, b) => `<div class="seg"><button data-pol="${key}" data-val="${a[0]}" class="${S.policy[key] === a[0] ? 'on' : ''}">${a[1]}</button><button data-pol="${key}" data-val="${b[0]}" class="${S.policy[key] === b[0] ? 'on' : ''}">${b[1]}</button></div>`;
@@ -648,6 +659,7 @@ document.addEventListener('change', e => {
   if (!r) return;
   r[t.dataset.k] = t.dataset.k === 'val' ? +t.value : t.value;
   if (t.dataset.k === 'cond' && CONDS[r.cond].v && !r.val) r.val = 30;
+  if (t.dataset.k === 'cond' && r.cond === 'hp_any') r.to = 'rest';
   save(); render();
 });
 
