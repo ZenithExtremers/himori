@@ -745,7 +745,9 @@ function draw(t) {
 
 /* ---------- 起動 ---------- */
 $('ver').textContent = '版 ' + APP_VERSION;
-['pointerdown', 'touchend', 'keydown'].forEach(ev => document.addEventListener(ev, () => Snd.unlock(), { passive: true }));
+// 開いたらすぐ音を用意し、スマホでも最初のタッチで鳴るように（スマホは「指を離したとき」しか音を許さないので pointerup・touchend・click も見る）
+['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'].forEach(ev => document.addEventListener(ev, () => Snd.unlock(), { capture: true, passive: true }));
+if (!document.hidden) Snd.unlock();
 S = load();
 if (new URLSearchParams(location.search).has('debug')) $('debug').classList.add('on');
 catchUp();
